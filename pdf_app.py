@@ -1,6 +1,6 @@
 
 import streamlit as st
-import fitz
+import pymupdf as fitz
 
 st.set_page_config(
     page_title="AI StudyMate",
