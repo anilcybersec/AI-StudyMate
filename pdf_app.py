@@ -1,10 +1,12 @@
-
+from modules.vector_store import store_chunks, search_chunks
 import streamlit as st
 import pymupdf
 import re
 import random
 from collections import Counter
 
+from modules.chunking import create_pdf_chunks
+from modules.vector_store import store_chunks
 # ---------------- PAGE CONFIG ----------------
 
 st.set_page_config(
@@ -249,6 +251,9 @@ if uploaded_file:
                 st.session_state.quiz_score = None
                 st.session_state.quiz_attempted = False
 
+                chunks = create_pdf_chunks(pages)
+                store_chunks(chunks)
+
                 st.sidebar.success("PDF processed successfully!")
                 st.rerun()
 
@@ -294,6 +299,7 @@ chat_tab, summary_tab, quiz_tab, progress_tab = st.tabs([
 
 
 # ---------------- CHAT TAB ----------------
+# ---------------- CHAT TAB ----------------
 
 with chat_tab:
     st.header("Ask Questions About Your PDF")
@@ -309,18 +315,19 @@ with chat_tab:
 
         if st.button("Find Answer"):
             if question.strip():
-                results = find_relevant_text(
-                    question,
-                    st.session_state.pdf_pages
-                )
 
-                if results:
+                results = search_chunks(question, top_k=3)
+
+                documents = results.get("documents", [[]])[0]
+                metadatas = results.get("metadatas", [[]])[0]
+
+                if documents:
                     st.subheader("Relevant information")
 
-                    for result in results:
-                        st.write(result["text"])
+                    for document, metadata in zip(documents, metadatas):
+                        st.write(document)
                         st.caption(
-                            f"Source: PDF Page {result['page']}"
+                            f"Source: PDF Page {metadata['page']}"
                         )
                         st.divider()
 
