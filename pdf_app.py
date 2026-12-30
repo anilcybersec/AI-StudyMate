@@ -1,4 +1,4 @@
-
+from modules.qa_engine import answer_from_pdf
 import streamlit as st
 import pymupdf
 import re
@@ -267,6 +267,9 @@ chat_tab, summary_tab, quiz_tab, progress_tab = st.tabs([
 
 # ---------------- CHAT TAB ----------------
 
+
+# ---------------- CHAT TAB ----------------
+
 with chat_tab:
     st.header("Ask Questions About Your PDF")
 
@@ -281,34 +284,26 @@ with chat_tab:
 
         if st.button("Find Answer"):
             if question.strip():
+
                 try:
-                    results = search_chunks(question, top_k=3)
+                    result = answer_from_pdf(question)
 
-                    documents = results.get("documents", [[]])[0]
-                    metadatas = results.get("metadatas", [[]])[0]
+                    st.subheader("Answer")
 
-                    if documents:
-                        st.subheader("Relevant information")
+                    st.write(result["answer"])
 
-                        for document, metadata in zip(documents, metadatas):
-                            st.write(document)
+                    if result["sources"]:
+                        st.subheader("Sources")
 
-                            st.caption(
-                                f"Source: PDF Page {metadata['page']}"
-                            )
-
-                            st.divider()
-
-                    else:
-                        st.warning(
-                            "Sorry, this is not in the uploaded notes."
-                        )
+                        for page in result["sources"]:
+                            st.caption(f"Source: PDF Page {page}")
 
                 except Exception as e:
-                    st.error(f"Search error: {e}")
+                    st.error(f"Q&A Error: {e}")
 
             else:
                 st.warning("Please enter a question.")
+
 
 
 # ---------------- SUMMARY TAB ----------------
