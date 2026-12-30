@@ -1,4 +1,4 @@
-from modules.vector_store import store_chunks, search_chunks
+
 import streamlit as st
 import pymupdf
 import re
@@ -6,7 +6,10 @@ import random
 from collections import Counter
 
 from modules.chunking import create_pdf_chunks
-from modules.vector_store import store_chunks
+from modules.vector_store import store_chunks, search_chunks
+from modules.progress_tracker import save_quiz_result, get_quiz_results
+
+
 # ---------------- PAGE CONFIG ----------------
 
 st.set_page_config(
@@ -14,6 +17,7 @@ st.set_page_config(
     page_icon="📚",
     layout="wide"
 )
+
 
 # ---------------- SESSION STATE ----------------
 
@@ -24,7 +28,7 @@ defaults = {
     "questions": [],
     "quiz_score": None,
     "quiz_attempted": False,
-    "topics_covered": 0
+    "summary": []
 }
 
 for key, value in defaults.items():
@@ -52,43 +56,10 @@ def split_sentences(text):
     sentences = re.split(r'(?<=[.!?])\s+', text)
 
     return [
-        s.strip()
-        for s in sentences
-        if len(s.split()) >= 7
+        sentence.strip()
+        for sentence in sentences
+        if len(sentence.split()) >= 7
     ]
-
-
-def find_relevant_text(question, pages):
-    question_words = {
-        w.lower()
-        for w in re.findall(r'\b[a-zA-Z]{3,}\b', question)
-        if w.lower() not in STOP_WORDS
-    }
-
-    results = []
-
-    for page in pages:
-        for sentence in split_sentences(page["text"]):
-            sentence_words = {
-                w.lower()
-                for w in re.findall(r'\b[a-zA-Z]{3,}\b', sentence)
-            }
-
-            score = len(question_words & sentence_words)
-
-            if score > 0:
-                results.append({
-                    "text": sentence,
-                    "page": page["page"],
-                    "score": score
-                })
-
-    results.sort(
-        key=lambda x: x["score"],
-        reverse=True
-    )
-
-    return results[:3]
 
 
 def generate_summary(pages):
@@ -129,7 +100,7 @@ def generate_mcqs(pages, count=10):
             if word.lower() not in STOP_WORDS
         ])
 
-    word_counts = Counter(w.lower() for w in words)
+    word_counts = Counter(word.lower() for word in words)
 
     if len(word_counts) < 4:
         return []
@@ -156,14 +127,15 @@ def generate_mcqs(pages, count=10):
             continue
 
         candidates.sort(
-            key=lambda w: word_counts[w.lower()],
+            key=lambda word: word_counts[word.lower()],
             reverse=True
         )
 
         answer = candidates[0]
 
         distractors = [
-            word for word, frequency in word_counts.most_common(30)
+            word
+            for word, frequency in word_counts.most_common(30)
             if word.lower() != answer.lower()
             and word.lower() not in STOP_WORDS
         ]
@@ -217,10 +189,7 @@ uploaded_file = st.sidebar.file_uploader(
 if uploaded_file:
     st.sidebar.info(f"Selected: {uploaded_file.name}")
 
-    if st.sidebar.button(
-        "Process Document",
-        use_container_width=True
-    ):
+    if st.sidebar.button("Process Document", use_container_width=True):
         try:
             document = pymupdf.open(
                 stream=uploaded_file.getvalue(),
@@ -229,10 +198,7 @@ if uploaded_file:
 
             pages = []
 
-            for page_number, page in enumerate(
-                document,
-                start=1
-            ):
+            for page_number, page in enumerate(document, start=1):
                 page_text = page.get_text().strip()
 
                 if page_text:
@@ -244,23 +210,23 @@ if uploaded_file:
             document.close()
 
             if pages:
+                chunks = create_pdf_chunks(pages)
+
+                store_chunks(chunks)
+
                 st.session_state.pdf_pages = pages
                 st.session_state.file_name = uploaded_file.name
                 st.session_state.processed = True
                 st.session_state.questions = []
                 st.session_state.quiz_score = None
                 st.session_state.quiz_attempted = False
-
-                chunks = create_pdf_chunks(pages)
-                store_chunks(chunks)
+                st.session_state.summary = []
 
                 st.sidebar.success("PDF processed successfully!")
                 st.rerun()
 
             else:
-                st.sidebar.error(
-                    "No readable text found in this PDF."
-                )
+                st.sidebar.error("No readable text found in this PDF.")
 
         except Exception as e:
             st.sidebar.error(f"PDF processing error: {e}")
@@ -288,6 +254,7 @@ if not st.session_state.processed:
         "Upload and process a PDF from the sidebar to get started."
     )
 
+
 # ---------------- TABS ----------------
 
 chat_tab, summary_tab, quiz_tab, progress_tab = st.tabs([
@@ -298,7 +265,6 @@ chat_tab, summary_tab, quiz_tab, progress_tab = st.tabs([
 ])
 
 
-# ---------------- CHAT TAB ----------------
 # ---------------- CHAT TAB ----------------
 
 with chat_tab:
@@ -315,26 +281,31 @@ with chat_tab:
 
         if st.button("Find Answer"):
             if question.strip():
+                try:
+                    results = search_chunks(question, top_k=3)
 
-                results = search_chunks(question, top_k=3)
+                    documents = results.get("documents", [[]])[0]
+                    metadatas = results.get("metadatas", [[]])[0]
 
-                documents = results.get("documents", [[]])[0]
-                metadatas = results.get("metadatas", [[]])[0]
+                    if documents:
+                        st.subheader("Relevant information")
 
-                if documents:
-                    st.subheader("Relevant information")
+                        for document, metadata in zip(documents, metadatas):
+                            st.write(document)
 
-                    for document, metadata in zip(documents, metadatas):
-                        st.write(document)
-                        st.caption(
-                            f"Source: PDF Page {metadata['page']}"
+                            st.caption(
+                                f"Source: PDF Page {metadata['page']}"
+                            )
+
+                            st.divider()
+
+                    else:
+                        st.warning(
+                            "Sorry, this is not in the uploaded notes."
                         )
-                        st.divider()
 
-                else:
-                    st.warning(
-                        "No matching information found in the PDF."
-                    )
+                except Exception as e:
+                    st.error(f"Search error: {e}")
 
             else:
                 st.warning("Please enter a question.")
@@ -354,17 +325,16 @@ with summary_tab:
         )
 
         if st.button("Generate Summary"):
-            summary = generate_summary(
+            st.session_state.summary = generate_summary(
                 st.session_state.pdf_pages
             )
 
-            st.session_state.summary = summary
-
-        if "summary" in st.session_state:
+        if st.session_state.summary:
             st.subheader("Your Summary")
 
             for item in st.session_state.summary:
                 st.write("• " + item["text"])
+
                 st.caption(
                     f"Source: Page {item['page']}"
                 )
@@ -405,9 +375,7 @@ with quiz_tab:
                 for index, q in enumerate(questions):
                     st.subheader(f"Question {index + 1}")
 
-                    st.write(
-                        q["question"]
-                    )
+                    st.write(q["question"])
 
                     selected = st.radio(
                         "Select your answer:",
@@ -423,22 +391,32 @@ with quiz_tab:
 
                     st.divider()
 
-                submitted = st.form_submit_button(
-                    "Submit Quiz"
-                )
+                submitted = st.form_submit_button("Submit Quiz")
 
             if submitted:
                 score = 0
+                weak_topics = []
 
-                for q, selected in zip(
-                    questions,
-                    selected_answers
-                ):
+                for q, selected in zip(questions, selected_answers):
                     if selected.lower() == q["answer"].lower():
                         score += 1
+                    else:
+                        weak_topics.append(f"Page {q['page']}")
 
                 st.session_state.quiz_score = score
                 st.session_state.quiz_attempted = True
+
+                try:
+                    save_quiz_result(
+                        score,
+                        len(questions),
+                        ", ".join(weak_topics) if weak_topics else "None"
+                    )
+
+                    st.success("Quiz result saved successfully!")
+
+                except Exception as e:
+                    st.error(f"Could not save quiz result: {e}")
 
             if st.session_state.quiz_attempted:
                 score = st.session_state.quiz_score
@@ -501,9 +479,7 @@ with progress_tab:
 
         st.subheader("Document Information")
 
-        st.write(
-            f"**File:** {st.session_state.file_name}"
-        )
+        st.write(f"**File:** {st.session_state.file_name}")
 
         st.write(
             f"**Pages processed:** {len(st.session_state.pdf_pages)}"
@@ -517,22 +493,32 @@ with progress_tab:
 
             st.progress(score / total if total else 0)
 
-            st.write(
-                f"Correct answers: {score}"
-            )
-
-            st.write(
-                f"Incorrect answers: {total - score}"
-            )
+            st.write(f"Correct answers: {score}")
+            st.write(f"Incorrect answers: {total - score}")
 
         else:
             st.info("Complete a quiz to see your score.")
-            
+
+        st.divider()
+        st.subheader("Saved Quiz History")
+
+        try:
+            history = get_quiz_results()
+
+            if history:
+                st.write(history)
+            else:
+                st.info("No saved quiz results yet.")
+
+        except Exception as e:
+            st.warning(f"Could not load quiz history: {e}")
+
+
 # ---------------- FOOTER ----------------
 
 st.divider()
 
 st.caption(
-    "AI StudyMate | Current version uses local, rule-based "
-    "text processing. It does not use an AI model."
+    "AI StudyMate | Local PDF processing, semantic retrieval "
+    "and rule-based quiz generation."
 )

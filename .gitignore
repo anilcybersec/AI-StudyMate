@@ -229,3 +229,4 @@ __pycache__/
 .env
 .venv_old/
 chroma_db/
+*.db
